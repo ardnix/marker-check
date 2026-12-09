@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>マーカーチェックツール</title>
+<meta name="claude:search" content="床に置いた ArUco マーカー（DICT_4X4_50、ID は 0〜49 から4つを自由に指定）が写真や動画から読めるかをスマホのブラウザだけで確かめ、マーカー間の実測距離をメモする現場用の道具（マーカーチェックツール）。距離は欄か見取り図の上をタップして入れ、図は入力に合わせて描き直される。測り間違いの目安と、校正スクリプトがそのまま読み込める校正ファイル（JSON）を出す。下のタブで確認とメモを切り替えるアプリ風の画面。">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1d1c" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: 現場で使う検査道具と野帳。短く、はっきり、迷わせない。
+IDEA: 測量の野帳。番号つきの欄に巻尺の値を書き込み、隣に見取り図を描く。
+PICTURE: 確認は撮った写真に枠と ID。メモは入力に合わせて描き直される4枚の見取り図。
+COLOUR and TYPE: 墨色の帯と白い紙面、合格は信号の緑、要注意は黄、不合格は朱。Noto Sans JP。
+LAYOUT: 上に墨色の見出しとマーカー設定、番号つきカードが1列、下にタブバー。
+*/
+:root{color-scheme:light dark;--bg:light-dark(#f1f2ef,#0f1110);--panel:light-dark(#ffffff,#1a1d1c);--well:light-dark(#f4f5f2,#141716);--ink:light-dark(#16181a,#eef0ec);--sub:light-dark(#4a4f4c,#b4bab6);--line:light-dark(#d6d9d3,#323735);--acc:light-dark(#1d5bd8,#8fb0ff);--accink:light-dark(#ffffff,#0d1a33);--accbg:light-dark(#e9effc,#1b2642);--ok:light-dark(#0f7543,#3ddc84);--warn:light-dark(#8a5e00,#f2c14e);--ng:light-dark(#b3311b,#ff6b4f);--okbg:light-dark(#e3f5ea,#14291d);--warnbg:light-dark(#fbf1d8,#2b2412);--ngbg:light-dark(#fbe4df,#2e1815)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+.top{background:var(--panel);color:var(--ink);border-bottom:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 14px) max(4vw,16px,env(safe-area-inset-left)) 16px}
+.top .in{max-width:820px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:10px}
+.brand svg{width:30px;height:30px;flex:none;border-radius:7px}
+h1{font-size:clamp(20px,5vw,26px);line-height:1.15;margin:0}
+.setbar{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.chip{border:0;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;border-radius:999px;background:var(--accbg);color:var(--acc);font-weight:700;font-size:15px;white-space:nowrap}
+.chip small{font-weight:400;color:var(--sub);font-size:13px}
+.chip.bad{background:var(--ngbg);color:var(--ng)}
+.chip:hover{filter:brightness(.97)}.chip:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.setbtn{min-height:40px;padding:0 14px;border-radius:999px;border:1.5px solid var(--line);background:transparent;color:var(--ink);font:700 14px/1 inherit;cursor:pointer}
+.setpanel{margin-top:12px;background:var(--well);border:1px solid var(--line);border-radius:14px;padding:14px}
+.setpanel .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.3fr);gap:8px;align-items:end}
+.setpanel label{display:block;font-size:14px;color:var(--sub)}
+.setpanel input{display:block;width:100%;margin-top:4px;min-height:46px;padding:8px 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);font:700 18px/1.2 inherit;text-align:center}
+.setpanel .hint{font-size:14px;color:var(--sub);margin:10px 0 0}
+.setpanel .err{color:var(--ng);font-weight:700;font-size:14px;margin:8px 0 0}
+main{max-width:820px;margin:0 auto;padding:4px max(4vw,12px) calc(96px + env(safe-area-inset-bottom))}
+.card{background:var(--panel);border-radius:16px;padding:16px;margin-top:14px}
+.card>h2{display:flex;align-items:center;gap:10px;font-size:18px;line-height:1.3;margin:0 0 6px}
+.num{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--accbg);color:var(--acc);font-size:15px;flex:none}
+.lead{color:var(--sub);margin:0 0 12px;font-size:16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 18px;border-radius:12px;border:0;background:var(--acc);color:var(--accink);font:700 16px/1.2 inherit;cursor:pointer;text-align:center}
+.btn.sec{background:var(--panel);color:var(--acc);border:1.5px solid var(--line)}
+.btn.sm{min-height:44px;padding:0 14px;font-size:15px}
+.btn.danger{color:var(--ng);border-color:var(--ng)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn:focus-visible,input:focus-visible,textarea:focus-visible,.tab:focus-visible,.setbtn:focus-visible,summary:focus-visible,.hit:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+/* 確認 */
+.drop{display:grid;place-items:center;align-content:center;gap:6px;min-height:170px;border-radius:14px;background:var(--accbg);color:var(--acc);text-align:center;padding:24px;cursor:pointer;border:2px dashed var(--acc)}
+.drop svg{width:40px;height:40px}
+.drop b{font-size:18px}.drop span{font-size:14px;color:var(--sub)}
+.drop:has(+ input:focus-visible){outline:3px solid var(--acc);outline-offset:2px}
+.view{border-radius:14px;overflow:hidden;background:#0b0c0b}
+.view canvas,.view video{display:block;width:100%;height:auto;max-height:70vh;object-fit:contain}
+.vbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+.busy{color:var(--sub);font-size:14px;margin-top:8px;min-height:1.5em}
+.verdict{margin-top:4px;padding:14px 16px;border-radius:12px;background:var(--well)}
+.verdict b{display:block;font-size:19px;line-height:1.35}
+.verdict p{margin:4px 0 0;color:var(--sub);font-size:15px}
+.verdict{margin-top:12px}
+.verdict.ok{background:var(--okbg)}.verdict.ok b{color:var(--ok)}
+.verdict.warn{background:var(--warnbg)}.verdict.warn b{color:var(--warn)}
+.verdict.ng{background:var(--ngbg)}.verdict.ng b{color:var(--ng)}
+.verdict .btn{margin-top:10px}
+.ids{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+.id{background:var(--well);border-radius:12px;padding:8px;text-align:center}
+.id h3{margin:0;font-size:16px}
+.id canvas,.id .ph{width:100%;aspect-ratio:1;border-radius:8px;margin:6px 0;display:block}
+.id canvas{background:#0b0c0b}.id .ph{border:1.5px dashed var(--line)}
+.id .st{font-weight:700;font-size:15px}.id .s{font-size:14px;color:var(--sub)}
+.id.ok .st{color:var(--ok)}.id.warn .st{color:var(--warn)}.id.ng .st{color:var(--ng)}
+.id.ok canvas{outline:3px solid var(--ok)}.id.warn canvas{outline:3px solid var(--warn)}.id.ng canvas{outline:3px solid var(--ng)}
+details{margin-top:10px}summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;font-size:15px}
+details>summary::marker{content:""}details>summary::before{content:"＋";margin-right:8px;color:var(--sub)}details[open]>summary::before{content:"－"}
+ul.tips{padding-left:1.2em;margin:0 0 4px;font-size:15px;color:var(--sub)}ul.tips li{margin:4px 0}
+.note{font-size:14px;color:var(--sub);margin:8px 0 0}
+/* メモ */
+.plan{position:relative;background:var(--well);border-radius:14px;margin:4px 0 12px}
+.plan svg{display:block;width:100%;height:auto}
+.plan .hit{cursor:pointer;outline:none}
+.plan .hit rect{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
+.plan .hit.empty rect{stroke-dasharray:4 3;stroke:var(--acc);fill:var(--accbg)}
+.plan .hit:hover rect,.plan .hit:focus-visible rect,.plan .hit.on rect{stroke:var(--acc);stroke-width:2.5}
+.quick{position:absolute;z-index:4;width:min(260px,calc(100% - 16px));background:var(--panel);border:2px solid var(--acc);border-radius:14px;padding:12px;box-shadow:0 10px 30px rgba(0,0,0,.28)}
+.quick .qb{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.mode{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;background:var(--well);border-radius:12px;padding:4px}
+.mode label{position:relative;display:flex;align-items:center;justify-content:center;text-align:center;min-height:44px;padding:4px 6px;border-radius:9px;font-size:14px;line-height:1.3;cursor:pointer;color:var(--sub);font-weight:700}
+.mode input{position:absolute;inset:0;opacity:0;margin:0;pointer-events:none}
+.mode label:has(input:checked){background:var(--panel);color:var(--acc);box-shadow:0 1px 3px rgba(0,0,0,.15),inset 0 0 0 1.5px var(--acc)}
+.mode label:has(input:focus-visible){outline:3px solid var(--acc)}
+.modehint{font-size:14px;color:var(--sub);margin:6px 2px 12px}
+.f{display:block;font-size:14px;color:var(--sub)}
+.f b{color:var(--ink)}
+.f input,.f textarea{display:block;width:100%;margin-top:4px;min-height:48px;padding:10px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);font:16px/1.4 inherit}
+.f textarea{min-height:72px;resize:vertical}
+.unit{position:relative}.unit input{padding-right:44px;font-weight:700;font-size:18px}.unit span{position:absolute;right:12px;bottom:13px;color:var(--sub);font-size:15px;pointer-events:none}
+.dists,.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.out table{width:100%;border-collapse:collapse;font-size:15px;margin-top:10px}
+.out td,.out th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.out th:first-child,.out td:first-child{text-align:left;white-space:normal}
+.out th{font-size:14px;color:var(--sub);font-weight:400}
+.out .bad{color:var(--ng);font-weight:700}.out .soso{color:var(--warn);font-weight:700}
+pre{overflow-x:auto;background:#0b0c0b;color:#e8ece8;border-radius:10px;padding:12px;margin:8px 0;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-all}
+.sub{font-size:14px;color:var(--sub);margin:14px 0 0}
+.acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px}
+.acts .full{grid-column:1/-1}
+.stat{color:var(--sub);font-size:14px;margin:8px 0 0;min-height:1.4em}
+.chk{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:15px}
+.chk input{width:22px;height:22px;accent-color:var(--acc);flex:none}
+.memos{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:8px}
+.memos li{background:var(--well);border-radius:12px;padding:12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center}
+.memos li.cur{outline:2px solid var(--acc)}
+.memos .t{font-weight:700;overflow-wrap:anywhere}.memos .m{font-size:14px;color:var(--sub)}
+.memos .b{display:flex;gap:6px;grid-row:span 2}
+.memos .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--line);vertical-align:1px}
+.memos .dot.ok{background:var(--ok)}.memos .dot.warn{background:var(--warn)}.memos .dot.ng{background:var(--ng)}
+/* 下のタブ */
+.tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--panel);border-top:1px solid var(--line);padding:8px max(12px,env(safe-area-inset-left)) calc(8px + env(safe-area-inset-bottom))}
+.tabs .in{max-width:520px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:54px;border-radius:12px;color:var(--sub);text-decoration:none;font-weight:700;font-size:14px}
+.tab svg{width:22px;height:22px}
+.tab[aria-current=page]{background:var(--accbg);color:var(--acc)}
+[hidden]{display:none!important}
+@media(max-width:560px){.setpanel .grid{grid-template-columns:repeat(4,minmax(0,1fr))}.setpanel .side{grid-column:1/-1}.ids{gap:6px}.id{padding:6px}.id .s{font-size:13px}.memos li{grid-template-columns:1fr}.memos .b{grid-row:auto}}
+@media(max-width:360px){.dists,.row,.acts{grid-template-columns:1fr}.mode label{font-size:13px}}
+@media(prefers-reduced-motion:no-preference){.verdict{transition:background .3s}.plan svg *{transition:all .25s}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="in">
+    <div class="brand">
+      <svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="64" fill="#16181a"/><rect x="116" y="116" width="280" height="280" fill="#fff"/><rect x="146" y="146" width="220" height="220" fill="#111"/><g fill="#fff"><rect x="183" y="183" width="37" height="37"/><rect x="257" y="183" width="73" height="37"/><rect x="220" y="220" width="37" height="73"/><rect x="293" y="257" width="37" height="37"/><rect x="183" y="293" width="73" height="37"/></g></svg>
+      <h1>マーカーチェックツール</h1>
+    </div>
+    <div class="setbar">
+      <button class="chip" id="idChip" type="button" aria-controls="setPanel" aria-label="マーカー ID を変更"></button>
+      <button class="chip" id="sideChip" type="button" aria-controls="setPanel" aria-label="一辺の長さを変更"></button>
+      <button class="setbtn" id="setToggle" type="button" aria-expanded="false" aria-controls="setPanel">変更</button>
+    </div>
+    <div class="setpanel" id="setPanel" hidden>
+      <div class="grid">
+        <label>角1<input id="id0" type="number" inputmode="numeric" min="0" max="49" step="1"></label>
+        <label>角2<input id="id1" type="number" inputmode="numeric" min="0" max="49" step="1"></label>
+        <label>角3<input id="id2" type="number" inputmode="numeric" min="0" max="49" step="1"></label>
+        <label>角4<input id="id3" type="number" inputmode="numeric" min="0" max="49" step="1"></label>
+        <label class="side">黒い四角の一辺（cm）<input id="mSide" type="number" inputmode="decimal" step="0.1" min="1"></label>
+      </div>
+      <p class="err" id="idErr" hidden></p>
+      <p class="hint">ID（0〜49）は床を一周する順に。一辺は印刷したマーカーを巻尺で測った値（4枚共通）。写真で4枚見つかると、ID を自動で取り込めます。</p>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section id="pageCheck">
+    <div class="card">
+      <h2>写真・動画で確認</h2>
+      <p class="lead">マーカー4枚が写るように撮ったものを選びます（端末の中だけで処理）。</p>
+      <label class="drop" id="drop" for="file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg><b>写真・動画を選ぶ</b><span id="fname">本番と同じ設定で撮ったもの</span></label>
+      <input id="file" type="file" accept="image/*,video/*">
+      <div class="view" id="view" hidden></div>
+      <div class="vbar" id="vctl" hidden>
+        <button class="btn sm" id="checkFrame" type="button">この場面で確認する</button>
+        <button class="btn sec sm" id="repick" type="button">選び直す</button>
+      </div>
+      <div class="busy" id="busy" aria-live="polite"></div>
+      <div class="verdict" id="verdict"><b>写真を選ぶとここに判定が出ます</b><p>4枚とも見つかり、一辺 60px 以上で合格。</p></div>
+      <div class="ids" id="ids"></div>
+      <details>
+        <summary>合格しないとき・詳しく</summary>
+        <ul class="tips">
+          <li><b>見つからない:</b> 画面に入っているか、影・反射で白く飛んでいないか、ピントが合っているか。上の ID の設定が床のマーカーと合っているか。</li>
+          <li><b>小さい（60px 未満）:</b> カメラを近づけるか、マーカーを大きく印刷する。40px 未満は本番の解析（OpenCV）でほぼ読めません。</li>
+          <li><b>動画で見つからない:</b> スマホを三脚や台で固定し、止まった場面で確認する。</li>
+          <li>大きさは元の解像度でのピクセル数です。本番と同じ設定（例: 4K・30fps）で撮って確かめてください。</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
+  <section id="pageMemo" hidden>
+    <div class="card">
+      <h2><span class="num">1</span>距離を入れる</h2>
+      <p class="lead">図の数字をタップして入力。対角の2本も測ると、間違いに気づけます。</p>
+      <div class="plan"><svg id="plan" role="group" aria-label="マーカー4枚の見取り図。距離をタップすると入力できます"></svg>
+        <div class="quick" id="quick" hidden><div class="f unit"><label for="qIn" id="qLab"></label><input id="qIn" type="number" inputmode="decimal" step="0.1" min="0" placeholder="—"><span>cm</span></div>
+          <div class="qb"><button class="btn sm" id="qNext" type="button">次へ</button><button class="btn sec sm" id="qClose" type="button">閉じる</button></div></div>
+      </div>
+      <div class="verdict" id="mVerdict"><b></b><p></p></div>
+      <details id="rowsBox" hidden>
+        <summary>区間ごとのずれ</summary>
+        <div class="out"><table><thead><tr><th>区間</th><th>中心間 cm</th><th>ずれ cm</th></tr></thead><tbody id="mRows"></tbody></table></div>
+      </details>
+      <p class="sub">測ったところ</p>
+      <div class="mode" role="radiogroup" aria-label="どこからどこを測ったか" style="margin-top:6px">
+        <label><input type="radio" name="mode" value="inner" checked>内側の端</label>
+        <label><input type="radio" name="mode" value="center">中心</label>
+        <label><input type="radio" name="mode" value="outer">外側の端</label>
+      </div>
+      <p class="modehint" id="modeHint"></p>
+      <div class="dists" id="dists"></div>
+    </div>
+
+    <div class="card">
+      <h2><span class="num">2</span>記録する</h2>
+      <div class="row">
+        <label class="f">場所<input id="mTitle" placeholder="例: 2号館 階段の踊り場"></label>
+        <label class="f">測った日<input id="mDate" type="date"></label>
+      </div>
+      <label class="f" style="margin-top:10px">気づいたこと<textarea id="mNote" placeholder="例: 角3 の下に段差、巻尺がたるんだかも"></textarea></label>
+      <label class="chk" id="attachRow" hidden><input type="checkbox" id="mAttach" checked><span id="attachText"></span></label>
+      <div class="acts">
+        <button class="btn full" id="save" type="button">メモを保存</button>
+        <button class="btn sec" id="saveFile" type="button" disabled>校正ファイルを保存</button>
+        <label class="btn sec" for="loadFile">ファイルを開く</label><input id="loadFile" type="file" accept=".json,application/json">
+      </div>
+      <p class="stat" id="saveStat" aria-live="polite"></p>
+      <details id="fileBox">
+        <summary>校正ファイルの使い方</summary>
+        <p class="note" style="margin-top:0">PC に移して <code>python metric_calibration.py --video 動画.mp4 --measure <span id="fileName2"></span></code> で使えます。ファイルを使わずに、次の値を直接渡すこともできます。</p>
+        <pre id="mArgs"></pre>
+        <button class="btn sec sm" id="copyArgs" type="button">値をコピー</button>
+        <p class="stat" id="copyStat" aria-live="polite"></p>
+        <p class="note">ファイルの中身（一辺・ID・中心間距離と、測り方・元の値・確認結果）</p>
+        <pre id="fileJson"></pre>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2>保存したメモ <button class="btn sec sm" id="newMemo" type="button" style="margin-left:auto">新しいメモ</button></h2>
+      <ul class="memos" id="memos"><li><span class="m">読み込み中…</span></li></ul>
+      <details>
+        <summary>メモの保存と「ずれ」について</summary>
+        <p class="note" style="margin-top:0"><span id="storeNote">メモはこの端末のブラウザの中だけに保存され、どこにも送りません。ブラウザのデータを消すと消えます（iPhone ではしばらく開かないと消えることがあります）。大事な値は「校正ファイルを保存」でファイルにしておくと、「ファイルを開く」で戻せます。</span>「ずれ」は6本の距離から最も合う配置を求めたときの差で、2cm を超えたら測り直しを考えてください。1本の測り間違いは他の区間にも分散して出るので、どの区間が悪いかは決めつけられません。</p>
+      </details>
+    </div>
+  </section>
+</main>
+
+<nav class="tabs" aria-label="画面の切り替え">
+  <div class="in">
+    <a class="tab" href="#check" id="tabCheck"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="9" y="9" width="6" height="6"/></svg>読めるか確認</a>
+    <a class="tab" href="#memo" id="tabMemo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="8" width="18" height="8" rx="1"/><path d="M7 8v3M11 8v4M15 8v3M19 8v2"/></svg>実測メモ</a>
+  </div>
+</nav>
+
+<script src="aruco.js"></script>
+<script src="layout.js"></script>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const GOOD = 60, MIN = 40;
+  const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+  const SETTINGS = 'marker-settings-v1', DRAFT = 'marker-memo-draft-v1', LOCAL = 'marker-memo-local-v1';
+  const onClaude = location.protocol !== 'file:' && !/(^|\.)github\.io$|^localhost$|^127\./.test(location.hostname);
+  const work = document.createElement('canvas');
+  let video = null, url = null, lastCheck = null, lastFound = null;
+  let db = null, memos = [], curId = null, dirty = false, quickPair = null, ids = [0, 1, 2, 3];
+
+  /* ---------- 画面の切り替え ---------- */
+  function route() {
+    const memo = location.hash === '#memo';
+    $('pageCheck').hidden = memo; $('pageMemo').hidden = !memo;
+    $(memo ? 'tabCheck' : 'tabMemo').removeAttribute('aria-current');
+    $(memo ? 'tabMemo' : 'tabCheck').setAttribute('aria-current', 'page');
+  }
+  addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
+
+  /* ---------- マーカー設定（ID と一辺） ---------- */
+  function readIds() {
+    const v = [0, 1, 2, 3].map(k => $('id' + k).value.trim());
+    if (v.some(x => !/^\d+$/.test(x))) return { error: 'ID は 0〜49 の整数で4つとも入れてください' };
+    const n = v.map(Number);
+    if (n.some(x => x > 49)) return { error: 'DICT_4X4_50 の ID は 0〜49 です' };
+    if (new Set(n).size < 4) return { error: '同じ ID が重なっています' };
+    return { ids: n };
+  }
+  const sideCm = () => { const x = parseFloat(String($('mSide').value).replace(',', '.')); return x > 0 ? x : 15; };
+  function setSettings(newIds, side, silent) {
+    if (newIds) newIds.forEach((v, k) => { $('id' + k).value = v; });
+    if (side != null) $('mSide').value = side;
+    applySettings(silent);
+  }
+  function applySettings(silent) {
+    const r = readIds();
+    $('idErr').hidden = !r.error; $('idErr').textContent = r.error || '';
+    if (r.ids) ids = r.ids;
+    $('idChip').className = 'chip' + (r.error ? ' bad' : '');
+    $('idChip').innerHTML = `<small>ID</small>${ids.map(esc).join('・')}`;
+    $('sideChip').innerHTML = `<small>一辺</small>${esc(sideCm())} cm`;
+    store.set(SETTINGS, { ids, side_cm: sideCm() });
+    if (!silent) { if (lastFound) showResult(lastFound); else renderIds(null); renderDistFields(); update(); }
+  }
+  function togglePanel(open, focusId) {
+    $('setPanel').hidden = !open;
+    $('setToggle').setAttribute('aria-expanded', open); $('setToggle').textContent = open ? '閉じる' : '変更';
+    if (open && focusId) { $(focusId).focus({ preventScroll: true }); $(focusId).select?.(); }
+  }
+  $('setToggle').onclick = () => togglePanel($('setPanel').hidden);
+  // 表示をタップしても開く（開いていれば、その欄に移るだけ）
+  $('idChip').onclick = () => togglePanel(true, 'id0');
+  $('sideChip').onclick = () => togglePanel(true, 'mSide');
+  $('setPanel').addEventListener('input', () => { applySettings(); markDirty(); });
+
+  /* ---------- 読めるか確認 ---------- */
+  function setBusy(t) { $('busy').textContent = t; }
+  const grade = m => m.side >= GOOD ? 'ok' : m.side >= MIN ? 'warn' : 'ng';
+
+  function renderIds(found) {
+    const byId = new Map((found || []).map(m => [m.id, m]));
+    $('ids').innerHTML = ids.map((id, k) => {
+      if (!found) return `<div class="id"><h3>ID${esc(id)}</h3><div class="ph"></div><div class="s">角${k + 1}</div></div>`;
+      const m = byId.get(id);
+      if (!m) return `<div class="id ng"><h3>ID${esc(id)}</h3><div class="ph"></div><div class="st">見つからない</div><div class="s">角${k + 1}</div></div>`;
+      const c = grade(m);
+      return `<div class="id ${c}"><h3>ID${esc(id)}</h3><canvas id="crop${k}" width="96" height="96"></canvas><div class="st">${c === 'ok' ? '合格' : c === 'warn' ? 'ぎりぎり' : '小さすぎ'}</div><div class="s">${Math.round(m.side)}px</div></div>`;
+    }).join('');
+    if (!found) return;
+    ids.forEach((id, k) => {
+      const m = byId.get(id), c = $('crop' + k); if (!m || !c) return;
+      const xs = m.corners.map(p => p[0]), ys = m.corners.map(p => p[1]);
+      const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+      const r = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 0.75;
+      const ctx = c.getContext('2d'); ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(work, cx - r, cy - r, 2 * r, 2 * r, 0, 0, 96, 96);
+    });
+  }
+
+  // 見つかった4枚を、画像の上で時計回り（左上から）に並べる
+  function cycleOrder(found) {
+    const c = found.map(m => [m.corners.reduce((a, p) => a + p[0], 0) / 4, m.corners.reduce((a, p) => a + p[1], 0) / 4]);
+    const gx = c.reduce((a, p) => a + p[0], 0) / c.length, gy = c.reduce((a, p) => a + p[1], 0) / c.length;
+    const ord = found.map((m, k) => ({ id: m.id, a: Math.atan2(c[k][1] - gy, c[k][0] - gx), s: c[k][0] + c[k][1] })).sort((p, q) => p.a - q.a);
+    const start = ord.reduce((b, p, k) => p.s < ord[b].s ? k : b, 0);
+    return [...ord.slice(start), ...ord.slice(0, start)].map(p => p.id);
+  }
+
+  function renderVerdict(found) {
+    const byId = new Map(found.map(m => [m.id, m]));
+    const missing = ids.filter(id => !byId.has(id));
+    const small = ids.filter(id => byId.has(id) && byId.get(id).side < MIN);
+    const edge = ids.filter(id => byId.has(id) && byId.get(id).side >= MIN && byId.get(id).side < GOOD);
+    const others = [...new Set(found.map(m => m.id).filter(id => !ids.includes(id)))];
+    let c, head, body;
+    if (missing.length) {
+      c = 'ng'; head = `${missing.map(i => 'ID' + i).join('・')} が見つかりません`;
+      body = others.length ? `代わりに ID${others.join('・ID')} が写っています。床のマーカーの ID と設定が合っているか確かめてください。` : '画面に入っているか、影・反射・ピンぼけがないか確かめて、撮り直してください。';
+    } else if (small.length) {
+      c = 'ng'; head = `${small.map(i => 'ID' + i).join('・')} が小さすぎます`;
+      body = `一辺 ${MIN}px 未満は本番の解析で読めないことが多いです。近づくか、大きく印刷してください。`;
+    } else if (edge.length) {
+      c = 'warn'; head = `4枚とも見つかりましたが、${edge.map(i => 'ID' + i).join('・')} がぎりぎりです`;
+      body = `一辺 ${GOOD}px 以上あると安心です。できれば少し近づいてください。`;
+    } else {
+      c = 'ok'; head = '合格: 4枚とも十分な大きさで読めます';
+      body = 'このカメラ位置のまま撮影してください。次は「実測メモ」で距離を記録します。';
+    }
+    const v = $('verdict'); v.className = 'verdict ' + c;
+    v.innerHTML = '<b></b><p></p>'; v.querySelector('b').textContent = head; v.querySelector('p').textContent = body;
+    const uniq = [...new Map(found.map(m => [m.id, m])).values()];
+    if (uniq.length === 4) {
+      const order = cycleOrder(uniq);
+      if (order.join() !== ids.join()) {
+        const b = document.createElement('button'); b.className = 'btn sm'; b.type = 'button';
+        b.textContent = `見つかった ID ${order.join('・')} を使う`;
+        b.onclick = () => setSettings(order, null);
+        v.appendChild(b);
+      }
+    }
+    return c;
+  }
+
+  function showResult(found) {
+    const verdict = renderVerdict(found); renderIds(found);
+    const sides = {}; for (const m of found) if (ids.includes(m.id)) sides[m.id] = Math.round(m.side);
+    if (lastCheck) Object.assign(lastCheck, { verdict, sides, ids: [...ids] });
+    showAttach();
+    const old = $('view').querySelector('canvas'); if (old) old.replaceWith(drawView(found));
+  }
+
+  function drawView(found) {
+    const W = work.width, H = work.height, scale = Math.min(1, 1400 / Math.max(W, H));
+    const c = document.createElement('canvas');
+    c.width = Math.round(W * scale); c.height = Math.round(H * scale);
+    const ctx = c.getContext('2d');
+    ctx.drawImage(work, 0, 0, c.width, c.height);
+    const lw = Math.max(3, c.width / 300);
+    for (const m of found) {
+      const want = ids.includes(m.id);
+      const col = !want ? '#a3aaa5' : m.side >= GOOD ? '#3ddc84' : m.side >= MIN ? '#f2c14e' : '#ff6b4f';
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(want ? [] : [lw * 2, lw * 2]); ctx.beginPath();
+      m.corners.forEach(([x, y], i) => i ? ctx.lineTo(x * scale, y * scale) : ctx.moveTo(x * scale, y * scale));
+      ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+      const xs = m.corners.map(p => p[0] * scale), ys = m.corners.map(p => p[1] * scale);
+      const fs = Math.max(18, c.width / 40);
+      ctx.font = `700 ${fs}px system-ui,sans-serif`;
+      const t = 'ID' + m.id, tx = Math.min(...xs), ty = Math.max(Math.min(...ys) - lw * 2, fs + 4);
+      const tw = ctx.measureText(t).width;
+      ctx.fillStyle = col; ctx.fillRect(tx - 4, ty - fs, tw + 8, fs + 6);
+      ctx.fillStyle = '#0b0c0b'; ctx.fillText(t, tx, ty);
+    }
+    return c;
+  }
+
+  function analyze(source, w, h, fileName, at) {
+    work.width = w; work.height = h;
+    const ctx = work.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(source, 0, 0, w, h);
+    $('view').querySelector('canvas')?.replaceWith(drawView([]));
+    setBusy(`解析中…（${w}×${h}）`);
+    return new Promise(res => setTimeout(() => {
+      let found = [];
+      try {
+        const img = ctx.getImageData(0, 0, w, h);
+        const t = performance.now();
+        found = Aruco.detect(Aruco.toGray(img.data, w * h), w, h).map(m => ({ ...m, side: Math.round(m.side) }));
+        setBusy(`解析しました（${w}×${h}、${Math.round(performance.now() - t)} ms${at != null ? '、' + at + ' 秒の場面' : ''}）`);
+      } catch (e) { setBusy('解析できませんでした: ' + e.message); }
+      lastFound = found; lastCheck = { file: fileName, size: `${w}x${h}`, at: at ?? null };
+      showResult(found);
+      res(found);
+    }, 30));
+  }
+
+  function showPicked(on) { $('drop').hidden = on; $('view').hidden = !on; $('vctl').hidden = !on; }
+
+  async function showImage(name) {
+    const img = new Image(); img.src = url;
+    try { await img.decode(); } catch { setBusy('この画像は開けませんでした。JPEG か PNG で試してください。'); return; }
+    showPicked(true); $('checkFrame').hidden = true;
+    $('view').innerHTML = '<canvas></canvas>';
+    await analyze(img, img.naturalWidth, img.naturalHeight, name);
+  }
+
+  function showVideo() {
+    showPicked(true); $('checkFrame').hidden = false;
+    const view = $('view'); view.innerHTML = '';
+    video = document.createElement('video');
+    video.src = url; video.controls = true; video.muted = true; video.playsInline = true; video.preload = 'auto';
+    view.appendChild(video);
+    setBusy('動画を読み込み中…');
+    video.addEventListener('loadeddata', () => { video.currentTime = Math.min(1, (video.duration || 2) / 2); }, { once: true });
+    video.addEventListener('seeked', () => checkFrame(), { once: true });
+    video.addEventListener('error', () => setBusy('この動画は再生できませんでした。動画から1コマのスクリーンショットを撮って選んでください。'));
+  }
+
+  async function checkFrame() {
+    if (!video || !video.videoWidth) { setBusy('動画がまだ読み込まれていません。'); return; }
+    video.pause();
+    $('view').querySelector('canvas')?.remove();
+    $('view').appendChild(document.createElement('canvas'));
+    await analyze(video, video.videoWidth, video.videoHeight, $('fname').textContent, +video.currentTime.toFixed(1));
+    video.style.display = 'none';
+    $('checkFrame').textContent = '動画に戻る';
+    $('checkFrame').onclick = () => { $('view').querySelector('canvas')?.remove(); video.style.display = ''; $('checkFrame').textContent = 'この場面で確認する'; $('checkFrame').onclick = checkFrame; };
+  }
+
+  $('checkFrame').onclick = checkFrame;
+  $('repick').onclick = () => $('file').click();
+  $('file').addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(f); video = null;
+    $('fname').textContent = f.name; renderIds(null);
+    $('checkFrame').textContent = 'この場面で確認する'; $('checkFrame').onclick = checkFrame;
+    if (f.type.startsWith('video/')) showVideo(); else { setBusy('解析中…'); showImage(f.name); }
+  });
+
+  /* ---------- 実測メモ ---------- */
+  const label = p => { const [i, j] = p.split('-').map(Number); return `ID${ids[i]} – ID${ids[j]}${Layout.DIAG.has(p) ? '（対角）' : ''}`; };
+  const MODEHINT = { inner: '黒い四角の、向かい合う辺のあいだ（巻尺が当てやすい）', center: 'マーカーの中心どうし', outer: '黒い四角の、外側の端どうし' };
+  function renderDistFields() {
+    const keep = Object.fromEntries(Layout.PAIRS.map(p => [p, $('d' + p)?.value ?? '']));
+    $('dists').innerHTML = Layout.PAIRS.map(p => `<label class="f unit"><b>${esc(label(p))}</b><input id="d${p}" type="number" inputmode="decimal" step="0.1" min="0" placeholder="—" value="${esc(keep[p])}"><span>cm</span></label>`).join('');
+  }
+
+  function today() { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; }
+  const num = v => { const x = parseFloat(String(v).replace(',', '.')); return Number.isFinite(x) ? x : null; };
+
+  function readForm() {
+    const raw = {}; for (const p of Layout.PAIRS) { const v = num($('d' + p).value); if (v !== null) raw[p] = v; }
+    return { title: $('mTitle').value.trim(), date: $('mDate').value || today(), note: $('mNote').value,
+      mode: document.querySelector('input[name=mode]:checked').value, side_cm: sideCm(), ids: [...ids], raw_cm: raw };
+  }
+  function fillForm(m) {
+    setSettings(m.ids || null, m.side_cm ?? null, true);
+    renderDistFields();
+    $('mTitle').value = m.title || ''; $('mDate').value = m.date || today(); $('mNote').value = m.note || '';
+    for (const r of document.querySelectorAll('input[name=mode]')) r.checked = r.value === (m.mode || 'inner');
+    for (const p of Layout.PAIRS) $('d' + p).value = m.raw_cm?.[p] ?? '';
+    if (lastFound) showResult(lastFound); else renderIds(null);
+    update();
+  }
+
+  function compute(f) {
+    const center = {}; for (const p in f.raw_cm) { const c = Layout.toCenter(p, f.raw_cm[p], f.mode, f.side_cm); if (c > 0) center[p] = c; }
+    return { center, lay: Layout.layout(center) };
+  }
+
+  function drawPlan(lay, f) {
+    const ok = lay && !lay.error, pts = ok ? lay.pts : [[0, 0], [100, 0], [100, 75], [0, 75]];
+    const svg = $('plan'), W = Math.round(Math.min(Math.max(svg.clientWidth || 340, 280), 640)), H = Math.round(Math.min(Math.max(W * 0.82, 270), 420));
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); planW = svg.clientWidth;
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    const w = Math.max(...xs) - Math.min(...xs) || 1, h = Math.max(...ys) - Math.min(...ys) || 1;
+    // 縮尺どおりに収め、極端に細長いときだけ短い向きを伸ばす（交差や並びを見るための図なので、読みやすさを優先）
+    const fx = (W - 120) / w, fy = (H - 90) / h, s0 = Math.min(fx, fy), MINR = 0.55;
+    let sx = s0, sy = s0;
+    if (h * sy < MINR * w * sx) sy = Math.min(fy, MINR * w * sx / h);
+    if (w * sx < MINR * h * sy) sx = Math.min(fx, MINR * h * sy / w);
+    const stretched = Math.abs(sx - sy) / Math.max(sx, sy) > 0.05;
+    const ox = W / 2 - (Math.min(...xs) + w / 2) * sx, oy = H / 2 - (Math.min(...ys) + h / 2) * sy;
+    const P = pts.map(([x, y]) => [x * sx + ox, y * sy + oy]);
+    const cx = P.reduce((a, p) => a + p[0], 0) / 4, cy = P.reduce((a, p) => a + p[1], 0) / 4;
+    const mk = Math.max(12, Math.min(22, f.side_cm * Math.min(sx, sy)));
+    const res = ok ? lay.resid : {}, full = ok && lay.used === 6;
+    const col = p => full && p in res ? (Math.abs(res[p]) > 2 ? 'var(--ng)' : Math.abs(res[p]) > 1 ? 'var(--warn)' : 'var(--ok)') : f.raw_cm[p] ? 'var(--ink)' : 'var(--sub)';
+    let g = `<polygon points="${P.map(p => p.join(',')).join(' ')}" fill="var(--panel)"/>`;
+    for (const p of Layout.PAIRS) {
+      const [i, j] = p.split('-').map(Number), v = f.raw_cm[p];
+      g += `<line x1="${P[i][0]}" y1="${P[i][1]}" x2="${P[j][0]}" y2="${P[j][1]}" stroke="${col(p)}" stroke-width="${v ? 3 : 1.5}" ${v ? '' : 'stroke-dasharray="5 6" opacity=".6"'} stroke-linecap="round"/>`;
+    }
+    // ラベルの置き場所: まず線の上に置き、重なったら押し離す（ID と黒い四角は動かさない）
+    const fixed = [], boxes = [];
+    P.forEach(([x, y], k) => {
+      const dx = x - cx, dy = y - cy, L = Math.hypot(dx, dy) || 1, lx = x + dx / L * (mk + 16), ly = y + dy / L * (mk + 16);
+      fixed.push({ x, y, w: mk + 6, h: mk + 6 }, { x: lx, y: ly, w: 14 + 10 * String(ids[k]).length + 20, h: 24, id: k });
+    });
+    for (const p of Layout.PAIRS) {
+      const [i, j] = p.split('-').map(Number), v = f.raw_cm[p], t = Layout.DIAG.has(p) ? 0.3 : 0.5;
+      const ax = P[i][0] + (P[j][0] - P[i][0]) * t, ay = P[i][1] + (P[j][1] - P[i][1]) * t;
+      boxes.push({ p, v, ax, ay, x: ax, y: ay, w: v ? 56 + 10 * String(v).length : 76, h: 34 });
+    }
+    const GAP = 6, clamp = b => { b.x = Math.min(Math.max(b.x, b.w / 2 + 2), W - b.w / 2 - 2); b.y = Math.min(Math.max(b.y, b.h / 2 + 2), H - b.h / 2 - 2); };
+    const push = (a, b, both) => {
+      const ox_ = (a.w + b.w) / 2 + GAP - Math.abs(a.x - b.x), oy_ = (a.h + b.h) / 2 + GAP - Math.abs(a.y - b.y);
+      if (ox_ <= 0 || oy_ <= 0) return false;
+      const k = both ? 0.5 : 1;
+      if (ox_ < oy_) { const d = (a.x < b.x ? -1 : 1) * ox_ * k; a.x += d; if (both) b.x -= d; }
+      else { const d = (a.y < b.y ? -1 : 1) * oy_ * k; a.y += d; if (both) b.y -= d; }
+      return true;
+    };
+    for (let it = 0; it < 80; it++) {
+      let moved = false;
+      for (let m = 0; m < boxes.length; m++) {
+        for (let n = m + 1; n < boxes.length; n++) moved = push(boxes[m], boxes[n], true) || moved;
+        for (const o of fixed) moved = push(boxes[m], o, false) || moved;
+        clamp(boxes[m]);
+      }
+      if (!moved) break;
+    }
+    fixed.filter(o => o.id !== undefined).forEach(o => {
+      g += `<text x="${o.x}" y="${o.y}" text-anchor="middle" dominant-baseline="middle" font-size="17" font-weight="700" fill="var(--ink)">ID${esc(ids[o.id])}</text>`;
+    });
+    P.forEach(([x, y]) => { g += `<rect x="${x - mk / 2}" y="${y - mk / 2}" width="${mk}" height="${mk}" fill="var(--ink)" rx="2"/><rect x="${x - mk / 4}" y="${y - mk / 4}" width="${mk / 2}" height="${mk / 2}" fill="var(--panel)"/>`; });
+    for (const b of boxes) {
+      const t = b.v ? `${b.v} cm` : '未入力';
+      if (Math.hypot(b.x - b.ax, b.y - b.ay) > 20) g += `<line x1="${b.ax}" y1="${b.ay}" x2="${b.x}" y2="${b.y}" stroke="var(--sub)" stroke-width="1.5" stroke-dasharray="2 3"/><circle cx="${b.ax}" cy="${b.ay}" r="3.5" fill="var(--sub)"/>`;
+      g += `<g class="hit${b.v ? '' : ' empty'}${quickPair === b.p ? ' on' : ''}" data-pair="${b.p}" tabindex="0" role="button" aria-label="${esc(label(b.p))} の距離を入力（${esc(t)}）">`
+        + `<rect x="${b.x - b.w / 2}" y="${b.y - 17}" width="${b.w}" height="34" rx="17"/>`
+        + `<text x="${b.x}" y="${b.y + 1}" text-anchor="middle" dominant-baseline="middle" font-size="16" font-weight="700" fill="${b.v ? 'var(--ink)' : 'var(--acc)'}">${esc(t)}</text></g>`;
+    }
+    if (stretched) g += `<text x="${W - 8}" y="${H - 8}" text-anchor="end" font-size="13" fill="var(--sub)">縦横は見やすく調整</text>`;
+    svg.innerHTML = g;
+  }
+
+  function update() {
+    if (!$('d0-1')) return;
+    const f = readForm(), { center, lay } = compute(f);
+    drawPlan(lay, f);
+    $('modeHint').textContent = MODEHINT[f.mode];
+    const n = Object.keys(f.raw_cm).length, v = $('mVerdict');
+    let c = '', head, body;
+    if (!n) { head = '6本そろうと測り間違いを確かめます'; body = '図は角1→2→3→4 の順に床を一周する置き方です（縮尺は入力後に合います）。'; }
+    else if (lay.error) { c = 'warn'; head = `あと ${5 - Object.keys(center).length} 本以上必要です`; body = lay.error; }
+    else if (lay.used < 6) { c = 'warn'; head = '配置は決まりますが、測り間違いは確かめられません'; body = '残りの1本を測ると、ほかの値と矛盾しないか確かめられます。'; }
+    else if (!lay.convex) { c = 'ng'; head = '線が交差しています'; body = 'ID の並び（角1→2→3→4 で一周）か、値を入れた欄が違っていないか確かめてください。'; }
+    else if (lay.maxAbs > 5) { c = 'ng'; head = `ずれが最大 ${lay.maxAbs.toFixed(1)} cm あります`; body = 'どこかの測り間違い・書き間違いの可能性が高いです。巻尺の当て方を揃えて測り直してください。'; }
+    else if (lay.maxAbs > 2) { c = 'warn'; head = `ずれが最大 ${lay.maxAbs.toFixed(1)} cm です`; body = '使えますが、できれば対角を中心に測り直すと安心です。'; }
+    else { c = 'ok'; head = `矛盾なし（ずれ最大 ${lay.maxAbs.toFixed(1)} cm）`; body = 'このまま保存してください。'; }
+    if (lay.used === 6 && lay.convex) body += ' 図の線: 緑 1cm 以下・黄 2cm 以下・朱 2cm 超。';
+    v.className = 'verdict ' + c; v.querySelector('b').textContent = head; v.querySelector('p').textContent = body;
+    $('rowsBox').hidden = !(lay.used === 6);
+    $('mRows').innerHTML = Layout.PAIRS.filter(p => p in f.raw_cm).map(p => {
+      const r = lay.resid?.[p], a = Math.abs(r ?? 0), show = r !== undefined && lay.used === 6;
+      return `<tr><td>${esc(label(p))}</td><td>${center[p] ? center[p].toFixed(1) : '—'}</td><td class="${show ? (a > 2 ? 'bad' : a > 1 ? 'soso' : '') : ''}">${show ? (r >= 0 ? '+' : '') + r.toFixed(1) : '—'}</td></tr>`;
+    }).join('');
+    const has = Object.keys(center).length > 0;
+    $('mArgs').textContent = has ? Layout.args(center, f.side_cm, ids) : '—';
+    $('saveFile').disabled = !has;
+    $('fileName2').textContent = Layout.measureName(f);
+    $('fileJson').textContent = has ? JSON.stringify(fileRec(f), null, 2) : '距離を入れると中身が出ます。';
+    if (dirty) store.set(DRAFT, { ...f, id: curId });
+    return { f, center, lay };
+  }
+
+  function markDirty() { dirty = true; $('saveStat').textContent = '未保存の変更があります'; }
+
+  function showAttach() {
+    if (!lastCheck || !lastCheck.sides) return;
+    $('attachRow').hidden = false;
+    $('attachText').textContent = `確認結果も一緒に保存（${lastCheck.file}${lastCheck.at != null ? ' ' + lastCheck.at + '秒' : ''}、${Object.keys(lastCheck.sides).length}/4 枚検出）`;
+  }
+
+  function fileRec(f) {
+    const rec = { ...f };
+    if (lastCheck?.sides && $('mAttach').checked && !$('attachRow').hidden) rec.check = lastCheck;
+    else { const old = memos.find(m => m.id === curId); if (old?.check) rec.check = old.check; }
+    return Layout.measureFile(rec);
+  }
+
+  let planW = 0;
+  const planRO = new ResizeObserver(() => { if (Math.abs($('plan').clientWidth - planW) > 4) update(); });
+  planRO.observe($('plan'));
+
+  // 図の距離をタップして入力
+  function openQuick(p) {
+    quickPair = p; update();
+    const q = $('quick'), hit = $('plan').querySelector(`[data-pair="${p}"]`);
+    $('qLab').textContent = label(p); $('qIn').value = $('d' + p).value; q.hidden = false;
+    const box = q.parentElement.getBoundingClientRect(), r = hit.getBoundingClientRect();
+    const left = Math.min(Math.max(8, r.left - box.left + r.width / 2 - q.offsetWidth / 2), box.width - q.offsetWidth - 8);
+    let top = r.bottom - box.top + 6;
+    if (top + q.offsetHeight > box.height + 40) top = Math.max(8, r.top - box.top - q.offsetHeight - 6);
+    q.style.left = left + 'px'; q.style.top = top + 'px';
+    $('qIn').focus({ preventScroll: true }); $('qIn').select();
+  }
+  function closeQuick() { if (!quickPair) return; const p = quickPair; quickPair = null; $('quick').hidden = true; update(); $('plan').querySelector(`[data-pair="${p}"]`)?.focus({ preventScroll: true }); }
+  function nextQuick() {
+    const ps = Layout.PAIRS, i = ps.indexOf(quickPair), rest = [...ps.slice(i + 1), ...ps.slice(0, i)];
+    openQuick(rest.find(p => !$('d' + p).value) || ps[(i + 1) % ps.length]);
+  }
+  $('plan').addEventListener('click', e => { const h = e.target.closest('.hit'); if (h) openQuick(h.dataset.pair); });
+  $('plan').addEventListener('keydown', e => { const h = e.target.closest('.hit'); if (h && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openQuick(h.dataset.pair); } });
+  $('qIn').addEventListener('input', () => { $('d' + quickPair).value = $('qIn').value; markDirty(); update(); });
+  $('qIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); nextQuick(); } if (e.key === 'Escape') closeQuick(); });
+  $('qNext').onclick = nextQuick;
+  $('qClose').onclick = closeQuick;
+  document.addEventListener('pointerdown', e => { if (quickPair && !e.target.closest('#quick, .hit')) closeQuick(); });
+
+  // 入力の変化（図のポップアップとファイル選択は別に扱う）
+  $('pageMemo').addEventListener('input', e => { if (e.target.closest('#quick') || e.target.id === 'loadFile') return; markDirty(); update(); });
+  $('pageMemo').addEventListener('change', e => { if (e.target.name === 'mode') { markDirty(); update(); } });
+
+  $('copyArgs').onclick = async () => {
+    try { await navigator.clipboard.writeText($('mArgs').textContent); $('copyStat').textContent = 'コピーしました'; }
+    catch { const r = document.createRange(); r.selectNodeContents($('mArgs')); getSelection().removeAllRanges(); getSelection().addRange(r); $('copyStat').textContent = '選択しました。長押しでコピーしてください'; }
+  };
+
+  $('saveFile').onclick = async () => {
+    const f = readForm(), data = JSON.stringify(fileRec(f), null, 2) + '\n', name = Layout.measureName(f);
+    let dl = null; try { dl = onClaude ? await window.claude?.use?.('downloads') : null; } catch {}
+    if (dl) {
+      try { await dl.save({ filename: name, data }); $('saveStat').textContent = `${name} を保存しました`; return; }
+      catch (e) { $('saveStat').textContent = '保存されませんでした（' + (e?.message || '取り消し') + '）。中身をコピーして使えます'; }
+    } else {
+      try {
+        const a = document.createElement('a'), href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+        a.href = href; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(href), 10000);
+        $('saveStat').textContent = `${name} を保存しました（ダウンロード）`; return;
+      } catch { $('saveStat').textContent = 'この画面ではファイルを保存できません。中身をコピーして使ってください'; }
+    }
+    $('fileBox').open = true;
+    try { await navigator.clipboard.writeText(data); $('saveStat').textContent += '（コピー済み）'; } catch {}
+  };
+
+  $('loadFile').addEventListener('change', async e => {
+    const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+    try {
+      const rec = Layout.fromFile(JSON.parse(await file.text()));
+      curId = null; dirty = true; fillForm(rec); renderMemos();
+      $('saveStat').textContent = `${file.name} を読み込みました。「メモを保存」でメモに加わります`;
+    } catch (err) { $('saveStat').textContent = '読み込めませんでした: ' + err.message; }
+  });
+
+  function record() {
+    const { f, center, lay } = update();
+    const rec = { ...f, file: fileRec(f), center_m: Object.fromEntries(Object.entries(center).map(([k, v]) => [k, +(v / 100).toFixed(4)])),
+      max_resid_cm: lay.error || lay.used < 6 ? null : +lay.maxAbs.toFixed(2), args: $('mArgs').textContent, saved_at: new Date().toISOString() };
+    if (rec.file.check) rec.check = rec.file.check;
+    return rec;
+  }
+
+  $('save').onclick = async () => {
+    const rec = record();
+    if (!Object.keys(rec.raw_cm).length && !rec.title) { $('saveStat').textContent = '距離か場所を入れてから保存してください'; return; }
+    curId = curId || 'm' + Date.now();
+    $('save').disabled = true; $('saveStat').textContent = '保存中…';
+    try {
+      if (db) await db.collection('memos').doc(curId).set(rec);
+      else { const all = (store.get(LOCAL) || []).filter(m => m.id !== curId); all.push({ ...rec, id: curId }); store.set(LOCAL, all); loadLocal(); }
+      dirty = false; try { localStorage.removeItem(DRAFT); } catch {}
+      $('saveStat').textContent = db ? '保存しました' : 'この端末の中に保存しました';
+    } catch (e) { $('saveStat').textContent = '保存できませんでした: ' + e.message + '（入力は下書きとして残っています）'; }
+    $('save').disabled = false;
+  };
+
+  $('newMemo').onclick = () => {
+    const b = $('newMemo');
+    if (dirty && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = '保存せずに新しく'; setTimeout(() => { b.dataset.sure = ''; b.textContent = '新しいメモ'; }, 4000); return; }
+    b.dataset.sure = ''; b.textContent = '新しいメモ';
+    const keep = readForm(); curId = null; dirty = false;
+    for (const p of Layout.PAIRS) $('d' + p).value = '';
+    fillForm({ mode: keep.mode, side_cm: keep.side_cm, ids: keep.ids, date: today() });
+    try { localStorage.removeItem(DRAFT); } catch {}
+    $('saveStat').textContent = ''; renderMemos(); scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  function renderMemos() {
+    const ul = $('memos');
+    if (!memos.length) { ul.innerHTML = '<li><span class="m">まだありません。測ったら「メモを保存」を押してください。</span></li>'; return; }
+    ul.innerHTML = memos.map(m => {
+      const n = Object.keys(m.raw_cm || {}).length, r = m.max_resid_cm;
+      const dot = r == null ? '' : r > 5 ? 'ng' : r > 2 ? 'warn' : 'ok';
+      const mid = (m.ids || [0, 1, 2, 3]).join('・');
+      return `<li class="${m.id === curId ? 'cur' : ''}"><div class="t"><span class="dot ${dot}"></span>${esc(m.title || '（場所なし）')}</div><div class="b"><button class="btn sec sm" data-open="${esc(m.id)}" type="button">開く</button><button class="btn sec sm danger" data-del="${esc(m.id)}" type="button">削除</button></div><div class="m">${esc(m.date)}・ID ${esc(mid)}・${n}/6 本・${r == null ? 'ずれ未確認' : 'ずれ ' + esc(r) + ' cm'}${m.check ? '・確認つき' : ''}</div></li>`;
+    }).join('');
+  }
+  $('memos').addEventListener('click', async e => {
+    const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]');
+    if (o) { const m = memos.find(x => x.id === o.dataset.open); if (!m) return; curId = m.id; dirty = false; fillForm(m); $('saveStat').textContent = '保存したメモを開きました'; renderMemos(); scrollTo({ top: 0, behavior: 'smooth' }); }
+    if (d) {
+      if (d.dataset.sure !== '1') { d.dataset.sure = '1'; d.textContent = '本当に削除'; setTimeout(() => { d.dataset.sure = ''; d.textContent = '削除'; }, 4000); return; }
+      const id = d.dataset.del;
+      try {
+        if (db) await db.collection('memos').doc(id).delete();
+        else { store.set(LOCAL, (store.get(LOCAL) || []).filter(m => m.id !== id)); loadLocal(); }
+        if (curId === id) curId = null;
+      } catch (err) { $('saveStat').textContent = '削除できませんでした: ' + err.message; }
+    }
+  });
+
+  function loadLocal() { memos = (store.get(LOCAL) || []).sort((a, b) => (b.saved_at || '').localeCompare(a.saved_at || '')); renderMemos(); }
+
+  /* ---------- 起動 ---------- */
+  const saved = store.get(SETTINGS);
+  setSettings(saved?.ids || [0, 1, 2, 3], saved?.side_cm ?? 15, true);
+  const draft = store.get(DRAFT);
+  if (draft) { curId = draft.id || null; fillForm(draft); dirty = true; $('saveStat').textContent = '前回の下書きを戻しました（未保存）'; }
+  else fillForm({ date: today(), ids, side_cm: sideCm() });
+  route();
+
+  if (!onClaude) {
+    loadLocal();
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  } else {
+    $('storeNote').textContent = 'メモはこのページの保存領域に入り、見られるのはあなたと、あなたが頼んだときの Claude だけです。つながらないときは、この端末の中に保存します。';
+    const timer = setTimeout(() => { if (!db) { loadLocal(); $('saveStat').textContent ||= '保存領域につながらないため、この端末の中に保存します'; } }, 10000);
+    (async () => {
+      try { db = await window.claude?.use?.('db'); } catch { db = null; }
+      if (!db) { clearTimeout(timer); loadLocal(); return; }
+      db.collection('memos').onSnapshot(snap => {
+        clearTimeout(timer);
+        memos = snap.docs.map(s => ({ ...s.data(), id: s.id })).sort((a, b) => (b.saved_at || '').localeCompare(a.saved_at || ''));
+        renderMemos();
+      }, err => { clearTimeout(timer); $('saveStat').textContent = 'メモを読み込めませんでした: ' + err.message; loadLocal(); });
+      const local = store.get(LOCAL) || [];
+      for (const m of local) { const { id, ...rest } = m; try { await db.collection('memos').doc(id).set(rest); } catch { return; } }
+      if (local.length) store.set(LOCAL, []);
+    })();
+  }
+}
+</script>
+</body>
+</html>
